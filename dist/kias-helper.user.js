@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         КІАС Помічник БПД (Наказ 19 від 08.04.2026)
 // @namespace    http://tampermonkey.net/
-// @version      1.5.4
+// @version      1.5.5
 // @description  Модульний помічник для КІАС та HelpCrunch (локально вшитий shevchenko@4.0.3): 12 модулів контролю РКК, РКЗК, Джерела, суті питання, ID-клієнтів, документів і файлів
 // @updateURL    https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-helper.meta.js
 // @downloadURL  https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-helper.user.js
@@ -4750,7 +4750,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
         }
     }
 
-    const HELPER_VERSION = '1.5.4';
+    const HELPER_VERSION = '1.5.5';
     const SHEVCHENKO_VERSION = '4.0.3';
 
         // =========================================================================
@@ -5753,6 +5753,73 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
         };
     }
 
+    function encodeRnokppDatePrefix(birthDateObj) {
+        if (!(birthDateObj instanceof Date) || isNaN(birthDateObj.getTime())) return '';
+        const epoch = Date.UTC(1899, 11, 31);
+        const target = Date.UTC(birthDateObj.getFullYear(), birthDateObj.getMonth(), birthDateObj.getDate());
+        const days = Math.round((target - epoch) / 86400000);
+        if (days < 0 || days > 99999) return '';
+        return String(days).padStart(5, '0');
+    }
+
+    function suggestRnokppCorrection(code, birthDateObj, clientGender) {
+        const clean = String(code || '').trim();
+        if (!/^\d{10}$/.test(clean)) return null;
+        const cur = decodeRnokpp(clean);
+        const expectedPrefix = encodeRnokppDatePrefix(birthDateObj);
+        const hasGender = clientGender === 'male' || clientGender === 'female';
+        const hasChecksumErr = !cur.checksumValid;
+        const hasDateErr = Boolean(expectedPrefix && clean.slice(0, 5) !== expectedPrefix);
+        const hasGenderErr = Boolean(hasGender && cur.gender !== clientGender);
+        if (!hasChecksumErr && !hasDateErr && !hasGenderErr) return null;
+
+        const isCandidateValid = cand => {
+            if (cand === clean) return false;
+            if (expectedPrefix && cand.slice(0, 5) !== expectedPrefix) return false;
+            const d = decodeRnokpp(cand);
+            if (!d.checksumValid) return false;
+            if (hasGender && d.gender !== clientGender) return false;
+            return true;
+        };
+
+        const foundByCode = new Map();
+        // 1. Заміна рівно однієї цифри
+        for (let pos = 0; pos < 10; pos++) {
+            for (let ch = 0; ch <= 9; ch++) {
+                const digit = String(ch);
+                if (clean[pos] === digit) continue;
+                const cand = clean.slice(0, pos) + digit + clean.slice(pos + 1);
+                if (isCandidateValid(cand) && !foundByCode.has(cand)) {
+                    foundByCode.set(cand, { code: cand, kind: 'digit', pos: pos + 1 });
+                }
+            }
+        }
+        // 2. Перестановка двох сусідніх цифр
+        for (let i = 0; i < 9; i++) {
+            if (clean[i] === clean[i + 1]) continue;
+            const cand = clean.slice(0, i) + clean[i + 1] + clean[i] + clean.slice(i + 2);
+            if (isCandidateValid(cand) && !foundByCode.has(cand)) {
+                foundByCode.set(cand, { code: cand, kind: 'swap', pos: i + 1 });
+            }
+        }
+
+        let uniqueCandidate = null;
+        let hintText = '';
+        if (foundByCode.size === 1) {
+            uniqueCandidate = Array.from(foundByCode.values())[0];
+            const whereText = uniqueCandidate.kind === 'swap'
+                ? `перестановка цифр ${uniqueCandidate.pos}–${uniqueCandidate.pos + 1}`
+                : `позиція ${uniqueCandidate.pos} цифри`;
+            const prefixPart = (hasDateErr && expectedPrefix)
+                ? `Очікувані перші 5 цифр за датою в РКК: ${expectedPrefix}. `
+                : '';
+            hintText = `${prefixPart}Імовірна одруківка (${whereText}) — можливий номер: ${uniqueCandidate.code} (ОБОВ’ЯЗКОВО звірте з оригіналом документа!).`;
+        } else if (hasDateErr && expectedPrefix) {
+            hintText = `Очікувані перші 5 цифр за датою народження в РКК: ${expectedPrefix} (звірте з оригіналом документа або перевірте дату в РКК).`;
+        }
+        return { expectedPrefix, uniqueCandidate, hintText };
+    }
+
     function classifyDocumentType(docType) {
         const norm = normalizeLabel(docType);
         if (!norm || /^вибрати/.test(norm)) return 'none';
@@ -6396,6 +6463,11 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
                                 const gLabel = decoded.gender === 'male' ? 'Чоловіча' : 'Жіноча';
                                 const rkkSuffix = (birthDateObj || clientGender) ? ' — збігається з РКК' : '';
                                 successMsg = `✓ РНОКПП валідний (контрольна сума ОК, ${decoded.birthDateStr}, ${gLabel}${rkkSuffix})`;
+                            } else {
+                                const rnokppHint = suggestRnokppCorrection(cleanNumNoSpaces, birthDateObj, clientGender);
+                                if (rnokppHint && rnokppHint.hintText) {
+                                    infos.push({ field: 'number', message: rnokppHint.hintText, tag: 'rnokpp-hint' });
+                                }
                             }
                         }
                     }
@@ -6450,6 +6522,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
         res.hardErrors.forEach(e => issues.push(e.message));
         res.overrideErrors.forEach(e => issues.push(e.message));
         res.warnings.filter(w => w.field === 'expireDate').forEach(w => issues.push(w.message));
+        res.infos.filter(i => i.tag === 'rnokpp-hint').forEach(i => issues.push(i.message));
 
         let superseded = false;
         if (issues.length > 0 && rows.length > 1) {
@@ -9434,7 +9507,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
 
         const h4 = DOC.createElement('h4');
         const titleSpan = DOC.createElement('span');
-        const verLabel = (typeof HELPER_VERSION !== 'undefined') ? HELPER_VERSION : '1.5.4';
+        const verLabel = (typeof HELPER_VERSION !== 'undefined') ? HELPER_VERSION : '1.5.5';
         const hasShev = (typeof EMBEDDED_SHEVCHENKO !== 'undefined' && EMBEDDED_SHEVCHENKO && typeof EMBEDDED_SHEVCHENKO.detectGender === 'function');
         const shevVer = (typeof SHEVCHENKO_VERSION !== 'undefined') ? SHEVCHENKO_VERSION : '4.0.3';
         titleSpan.textContent = `КІАС Помічник v${verLabel}`;
@@ -9729,7 +9802,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
             detectGenderHybrid,
             hasShevchenko: Boolean(typeof EMBEDDED_SHEVCHENKO !== 'undefined' && EMBEDDED_SHEVCHENKO && typeof EMBEDDED_SHEVCHENKO.detectGender === 'function'),
             shevchenkoVersion: (typeof SHEVCHENKO_VERSION !== 'undefined') ? SHEVCHENKO_VERSION : null,
-            version: (typeof HELPER_VERSION !== 'undefined') ? HELPER_VERSION : '1.5.4',
+            version: (typeof HELPER_VERSION !== 'undefined') ? HELPER_VERSION : '1.5.5',
             isSupportedHost,
             isSpecialAnonymousClient,
             analyzeClientSourceState,
@@ -9746,6 +9819,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
             validateIdPassport,
             parseStrictUkDate,
             decodeRnokpp,
+            suggestRnokppCorrection,
             classifyDocumentType,
             getDocumentFormatHint,
             parseDocumentTableSeriesNumber,
@@ -9767,7 +9841,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
 
     function logStartup(mode) {
         if (typeof console !== 'undefined' && console.info) {
-            const ver = (typeof HELPER_VERSION !== 'undefined') ? HELPER_VERSION : '1.5.4';
+            const ver = (typeof HELPER_VERSION !== 'undefined') ? HELPER_VERSION : '1.5.5';
             const hasShev = Boolean(
                 typeof EMBEDDED_SHEVCHENKO !== 'undefined' &&
                 EMBEDDED_SHEVCHENKO &&
