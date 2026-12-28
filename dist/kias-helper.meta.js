@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         КІАС Помічник БПД (Наказ 19 від 08.04.2026)
 // @namespace    http://tampermonkey.net/
-// @version      1.5.4
+// @version      1.5.5
 // @description  Модульний помічник для КІАС та HelpCrunch (локально вшитий shevchenko@4.0.3): 12 модулів контролю РКК, РКЗК, Джерела, суті питання, ID-клієнтів, документів і файлів
 // @updateURL    https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-helper.meta.js
 // @downloadURL  https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-helper.user.js
