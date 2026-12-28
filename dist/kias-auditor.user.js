@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         КІАС Аудитор РКК (Пакетна перевірка за Наказом 19)
 // @namespace    http://tampermonkey.net/
-// @version      1.0.6
+// @version      1.0.7
 // @description  Ізольований read-only аудитор карток клієнтів (РКК) за вигрузкою Excel/CSV: Стать ↔ ПІБ (shevchenko@4.0.3), кирилиця ПІБ, Джерело (п. 22), телефон (п. 20.3), документи та РНОКПП (п. 20.4). 100% локально у браузері.
 // @updateURL    https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-auditor.meta.js
 // @downloadURL  https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-auditor.user.js
@@ -4743,7 +4743,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
         }
     }
 
-    const AUDITOR_VERSION = '1.0.6';
+    const AUDITOR_VERSION = '1.0.7';
     const SHEVCHENKO_VERSION = '4.0.3';
 
         // =========================================================================
@@ -5127,6 +5127,71 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
         };
     }
 
+    function encodeRnokppDatePrefix(birthDateObj) {
+        if (!(birthDateObj instanceof Date) || isNaN(birthDateObj.getTime())) return '';
+        const epoch = Date.UTC(1899, 11, 31);
+        const target = Date.UTC(birthDateObj.getFullYear(), birthDateObj.getMonth(), birthDateObj.getDate());
+        const days = Math.round((target - epoch) / 86400000);
+        if (days < 0 || days > 99999) return '';
+        return String(days).padStart(5, '0');
+    }
+
+    function suggestRnokppCorrection(code, birthDateObj, clientGender) {
+        const clean = String(code || '').trim();
+        if (!/^\d{10}$/.test(clean)) return null;
+        const cur = decodeRnokpp(clean);
+        const expectedPrefix = encodeRnokppDatePrefix(birthDateObj);
+        const hasGender = clientGender === 'male' || clientGender === 'female';
+        const hasChecksumErr = !cur.checksumValid;
+        const hasDateErr = Boolean(expectedPrefix && clean.slice(0, 5) !== expectedPrefix);
+        const hasGenderErr = Boolean(hasGender && cur.gender !== clientGender);
+        if (!hasChecksumErr && !hasDateErr && !hasGenderErr) return null;
+
+        const isCandidateValid = cand => {
+            if (cand === clean) return false;
+            if (expectedPrefix && cand.slice(0, 5) !== expectedPrefix) return false;
+            const d = decodeRnokpp(cand);
+            if (!d.checksumValid) return false;
+            if (hasGender && d.gender !== clientGender) return false;
+            return true;
+        };
+
+        const foundByCode = new Map();
+        for (let pos = 0; pos < 10; pos++) {
+            for (let ch = 0; ch <= 9; ch++) {
+                const digit = String(ch);
+                if (clean[pos] === digit) continue;
+                const cand = clean.slice(0, pos) + digit + clean.slice(pos + 1);
+                if (isCandidateValid(cand) && !foundByCode.has(cand)) {
+                    foundByCode.set(cand, { code: cand, kind: 'digit', pos: pos + 1 });
+                }
+            }
+        }
+        for (let i = 0; i < 9; i++) {
+            if (clean[i] === clean[i + 1]) continue;
+            const cand = clean.slice(0, i) + clean[i + 1] + clean[i] + clean.slice(i + 2);
+            if (isCandidateValid(cand) && !foundByCode.has(cand)) {
+                foundByCode.set(cand, { code: cand, kind: 'swap', pos: i + 1 });
+            }
+        }
+
+        let uniqueCandidate = null;
+        let hintText = '';
+        if (foundByCode.size === 1) {
+            uniqueCandidate = Array.from(foundByCode.values())[0];
+            const whereText = uniqueCandidate.kind === 'swap'
+                ? `перестановка цифр ${uniqueCandidate.pos}–${uniqueCandidate.pos + 1}`
+                : `позиція ${uniqueCandidate.pos} цифри`;
+            const prefixPart = (hasDateErr && expectedPrefix)
+                ? `Очікувані перші 5 цифр за датою в РКК: ${expectedPrefix}. `
+                : '';
+            hintText = `${prefixPart}Імовірна одруківка (${whereText}) — можливий номер: ${uniqueCandidate.code} (ОБОВ’ЯЗКОВО звірте з оригіналом документа!).`;
+        } else if (hasDateErr && expectedPrefix) {
+            hintText = `Очікувані перші 5 цифр за датою народження в РКК: ${expectedPrefix} (звірте з оригіналом документа або перевірте дату в РКК).`;
+        }
+        return { expectedPrefix, uniqueCandidate, hintText };
+    }
+
     function parseDocumentSeriesNumber(cellText) {
         const norm = normalizeText(cellText);
         if (!norm) return { series: '', number: '' };
@@ -5328,6 +5393,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
                     issues.push({ level: 'Помилка', msg: `РНОКПП (${num}): має містити 10 цифр (зараз ${num.length}).` });
                 } else {
                     const dec = decodeRnokpp(num);
+                    const startLen = issues.length;
                     if (!dec.checksumValid) {
                         issues.push({ level: 'Попередження', msg: `РНОКПП (${num}): помилка контрольної суми (очікувана остання цифра ${dec.expectedCheck}).` });
                     }
@@ -5338,6 +5404,12 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
                         const g1 = dec.gender === 'male' ? 'Чоловіча' : 'Жіноча';
                         const g2 = clientInfo.gender === 'male' ? 'Чоловіча' : 'Жіноча';
                         issues.push({ level: 'Попередження', msg: `РНОКПП (${num}): стать за 9-ю цифрою (${g1}) ≠ стать в РКК (${g2}).` });
+                    }
+                    if (issues.length > startLen) {
+                        const rnokppHint = suggestRnokppCorrection(num, birthDateObj, clientInfo.gender);
+                        if (rnokppHint && rnokppHint.hintText) {
+                            issues[issues.length - 1].msg += ` ${rnokppHint.hintText}`;
+                        }
                     }
                 }
                 if (issuedDateObj && issuedDateObj.getFullYear() < 1995) {
@@ -6029,7 +6101,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
 
         const s1Rows = [
             { ht: 26, cells: [{ v: 'Звіт пакетного аудиту РКК у КІАС (Наказ КЦ № 19 від 08.04.2026)', s: 2 }, null, null] },
-            { ht: 20, cells: [{ v: `Сформовано локально у браузері: ${formatDateUk(new Date())} | Джерело: КІАС Аудитор РКК v${(typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.6'}`, s: 8 }, null, null] },
+            { ht: 20, cells: [{ v: `Сформовано локально у браузері: ${formatDateUk(new Date())} | Джерело: КІАС Аудитор РКК v${(typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.7'}`, s: 8 }, null, null] },
             { cells: [{ v: '', s: 0 }] },
             { ht: 22, cells: [{ v: 'Показник', s: 1 }, { v: 'Значення', s: 1 }, { v: 'Частка', s: 1 }] },
             { cells: [{ v: 'Перевірено справ', s: 0 }, { type: 'num', v: totalCases, s: 3 }, { type: 'num', v: 1, s: 9 }] },
@@ -6181,7 +6253,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
                 content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <dc:title>Звіт аудиту РКК у КІАС</dc:title>
-  <dc:creator>КІАС Аудитор РКК v${(typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.6'}</dc:creator>
+  <dc:creator>КІАС Аудитор РКК v${(typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.7'}</dc:creator>
   <dcterms:created xsi:type="dcterms:W3CDTF">${isoNow}</dcterms:created>
   <dcterms:modified xsi:type="dcterms:W3CDTF">${isoNow}</dcterms:modified>
 </cp:coreProperties>`,
@@ -6352,7 +6424,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
         const panel = DOC.createElement('div');
         panel.id = 'kias-audit-panel';
         panel.innerHTML = `
-          <h4><span>КІАС Аудитор РКК v${(typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.6'}</span><button type="button" class="kias-audit-btn sec" id="kias-audit-close" style="padding:2px 7px;">✕</button></h4>
+          <h4><span>КІАС Аудитор РКК v${(typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.7'}</span><button type="button" class="kias-audit-btn sec" id="kias-audit-close" style="padding:2px 7px;">✕</button></h4>
           <div class="kias-audit-box">
             <strong>1. Оберіть файл вигрузки (.xlsx або .csv):</strong>
             <div class="kias-audit-dropzone" id="kias-audit-dropzone">
@@ -6791,7 +6863,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
     // =========================================================================
     if (IS_TEST) {
         globalThis.__KIAS_AUDITOR_API__ = {
-            version: (typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.6',
+            version: (typeof AUDITOR_VERSION !== 'undefined') ? AUDITOR_VERSION : '1.0.7',
             hasShevchenko: Boolean(typeof EMBEDDED_SHEVCHENKO !== 'undefined' && EMBEDDED_SHEVCHENKO && typeof EMBEDDED_SHEVCHENKO.detectGender === 'function'),
             isSupportedKiasHost,
             isAuditorUiAllowedOnCurrentPage,
@@ -6805,6 +6877,7 @@ function(e){const{inputs:t,backend:n,attrs:a}=e,{a:i,b:s,bias:r,preluActivationW
             parseDocumentSeriesNumber,
             parseDocumentTableDates,
             getDocumentCanonicalKey,
+            suggestRnokppCorrection,
             auditDocumentRow,
             auditClientData,
             parseInputXlsxBuffer,
