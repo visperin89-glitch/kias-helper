@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         КІАС Аудитор РКК (Пакетна перевірка за Наказом 19)
 // @namespace    http://tampermonkey.net/
-// @version      1.0.6
+// @version      1.0.7
 // @description  Ізольований read-only аудитор карток клієнтів (РКК) за вигрузкою Excel/CSV: Стать ↔ ПІБ (shevchenko@4.0.3), кирилиця ПІБ, Джерело (п. 22), телефон (п. 20.3), документи та РНОКПП (п. 20.4). 100% локально у браузері.
 // @updateURL    https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-auditor.meta.js
 // @downloadURL  https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-auditor.user.js
