@@ -6,14 +6,14 @@
 
 1. Встановіть розширення **Tampermonkey** для Chrome / Edge.
 2. Натисніть посилання нижче — Tampermonkey автоматично відкриє вікно встановлення:
-   - **[Встановити «КІАС Помічник» (v1.5.4)](https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-helper.user.js)**
+   - **[Встановити «КІАС Помічник» (v1.5.5)](https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-helper.user.js)**
 3. Натисніть кнопку **«Встановити»** (або **«Оновити»**).
 
 Після першого встановлення Tampermonkey **автоматично** перевірятиме `kias-helper.meta.js` і тихо оновлюватиме скрипт на всіх комп’ютерах.
 
 ## Для адміністратора / перевірки РКК
 
-- **[Встановити / оновити «КІАС Аудитор РКК» (v1.0.6)](https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-auditor.user.js)**
+- **[Встановити / оновити «КІАС Аудитор РКК» (v1.0.7)](https://raw.githubusercontent.com/visperin89-glitch/kias-helper/main/dist/kias-auditor.user.js)**
 
 ## Конфіденційність
 
